@@ -27,6 +27,37 @@ async function renderSkills() {
   }
 }
 
+function normalizeEvalCriteria(evalData) {
+  if (!evalData || !Array.isArray(evalData.criteria)) return [];
+  const weights = Array.isArray(evalData.weights) ? evalData.weights : [];
+  return evalData.criteria
+    .map((c, idx) => {
+      if (typeof c === 'string') {
+        const w = typeof weights[idx] === 'number' ? weights[idx] : null;
+        return c ? { label: c, weight: w } : null;
+      }
+      if (c && typeof c === 'object') {
+        const rawLabel = c.name ?? c.criterion ?? c.id ?? '';
+        const label = String(rawLabel).trim();
+        if (!label) return null;
+        const w = typeof c.weight === 'number' ? c.weight : null;
+        return { label, weight: w };
+      }
+      return c != null ? { label: String(c), weight: null } : null;
+    })
+    .filter(Boolean);
+}
+
+function computeSkillAvg(lastScore) {
+  if (!lastScore || typeof lastScore !== 'object') return null;
+  if (Array.isArray(lastScore.criteria_scores) && lastScore.criteria_scores.length > 0) {
+    return lastScore.criteria_scores.reduce((a, b) => a + b, 0) / lastScore.criteria_scores.length;
+  }
+  if (typeof lastScore.total_score === 'number') return lastScore.total_score;
+  if (typeof lastScore.score === 'number') return lastScore.score;
+  return null;
+}
+
 function renderSkillGrid(skills) {
   const container = document.getElementById('skillsContainer');
   if (!skills || skills.length === 0) {
@@ -35,7 +66,7 @@ function renderSkillGrid(skills) {
   }
     container.innerHTML = `<div class="grid grid-3" id="skillGrid">${skills.map(s => {
     const lastScore = s.scores && s.scores.length > 0 ? s.scores[s.scores.length - 1] : null;
-    const avg = lastScore && lastScore.criteria_scores ? (lastScore.criteria_scores.reduce((a, b) => a + b, 0) / lastScore.criteria_scores.length) : null;
+    const avg = computeSkillAvg(lastScore);
     const icons = ['⚡', '🔧', '📝', '🔍', '🔄', '🎯', '📊', '🛠', '💡', '🧪', '📋', '💾', '💰', '🔄', '🎨'];
     const iconIdx = s.name.split('').reduce((a, c) => a + c.charCodeAt(0), 0) % icons.length;
     const icon = icons[iconIdx];
@@ -62,7 +93,7 @@ function switchSkillView(view) {
     const skills = window._allSkills || [];
     document.getElementById('skillsContainer').innerHTML = `<div class="table-wrapper"><table><thead><tr><th>Skill</th><th>Score</th><th>Learnings</th><th></th></tr></thead><tbody>${skills.map(s => {
       const lastScore = s.scores && s.scores.length > 0 ? s.scores[s.scores.length - 1] : null;
-      const avg = lastScore && lastScore.criteria_scores ? (lastScore.criteria_scores.reduce((a, b) => a + b, 0) / lastScore.criteria_scores.length) : null;
+      const avg = computeSkillAvg(lastScore);
       const sName = escapeHtml(s.name);
       return `<tr onclick="showSkillDetail('${encodeURIComponent(s.name)}')" style="cursor:pointer">
         <td><strong>${sName.replace(/-/g, ' ')}</strong></td>
@@ -95,7 +126,8 @@ async function showSkillDetail(encodedName) {
     const skill = await api.getSkill(name);
     const scores = skill.score_history || [];
     const lastScore = scores.length > 0 ? scores[scores.length - 1] : null;
-    const avg = lastScore && lastScore.criteria_scores ? (lastScore.criteria_scores.reduce((a, b) => a + b, 0) / lastScore.criteria_scores.length) : null;
+    const avg = computeSkillAvg(lastScore);
+    const criteria = normalizeEvalCriteria(skill.eval);
     const safeName = escapeHtml(name);
 
     detail.innerHTML = `
@@ -130,7 +162,7 @@ async function showSkillDetail(encodedName) {
           ${skill.context && skill.context.length > 0
             ? `<div style="display:flex;flex-wrap:wrap;gap:6px">${skill.context.map(f => `<span class="badge badge-info">${escapeHtml(f)}</span>`).join('')}</div>`
             : '<div style="color:var(--text-muted);font-size:13px">No context files</div>'}
-          ${skill.eval && skill.eval.criteria ? `<div style="margin-top:12px"><strong style="font-size:12px">Eval Criteria:</strong><div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px">${skill.eval.criteria.map(c => `<span class="badge badge-accent">${escapeHtml(c)}</span>`).join('')}</div></div>` : ''}
+          ${criteria.length > 0 ? `<div style="margin-top:12px"><strong style="font-size:12px">Eval Criteria:</strong><div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:6px">${criteria.map(c => `<span class="badge badge-accent">${escapeHtml(c.label)}${c.weight !== null ? ` (${Math.round(c.weight * 100)}%)` : ''}</span>`).join('')}</div></div>` : ''}
         </div>
       </div>
     `;
